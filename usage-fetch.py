@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch Claude and Codex subscription usage and print one JSON object.
+"""Fetch Claude, Codex, and Antigravity subscription usage and print one JSON object.
 
 Stdlib only (Bazzite ships python3 in the base image; nothing to layer).
 Read-only: credentials are read from the CLIs' own files and are never
@@ -7,16 +7,19 @@ refreshed, rewritten or printed. If a token has expired, using the CLI
 once (`claude` / `codex`) refreshes it.
 
 Sources (same ones CodexBar uses):
-  Claude: GET https://api.anthropic.com/api/oauth/usage
-          token: ~/.claude/.credentials.json (claudeAiOauth.accessToken)
-  Codex:  GET https://chatgpt.com/backend-api/wham/usage
-          token: ~/.codex/auth.json (tokens.access_token + account_id)
+  Claude:      GET https://api.anthropic.com/api/oauth/usage
+               token: ~/.claude/.credentials.json (claudeAiOauth.accessToken)
+  Codex:       GET https://chatgpt.com/backend-api/wham/usage
+               token: ~/.codex/auth.json (tokens.access_token + account_id)
+  Antigravity: `agy usage --json`
 """
 
 import base64
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -265,7 +268,125 @@ def fetch_codex():
             "dashboardUrl": "https://chatgpt.com/codex/cloud/settings/analytics#usage"}
 
 
-PROVIDERS = {"claude": fetch_claude, "codex": fetch_codex}
+# ── Antigravity ───────────────────────────────────────────────────────────
+
+def find_agy():
+    found = shutil.which("agy")
+    if found:
+        return found
+    for candidate in (
+        os.path.join(HOME, ".local", "bin", "agy"),
+        os.path.join(HOME, ".antigravity", "bin", "agy"),
+        "/usr/local/bin/agy",
+    ):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def agy_window_seconds(window):
+    w = (window or "").strip().lower()
+    if w in ("5h", "5hr", "five_hour", "session"):
+        return 5 * 3600
+    if w in ("weekly", "7d", "week", "seven_day"):
+        return 7 * 86400
+    if w in ("daily", "1d", "24h", "day"):
+        return 86400
+    if w in ("monthly", "30d", "month"):
+        return 30 * 86400
+    m = re.fullmatch(r"(\d+)\s*([hd])", w)
+    if m:
+        return int(m.group(1)) * (3600 if m.group(2) == "h" else 86400)
+    return None
+
+
+def agy_short_group(name):
+    s = (name or "").strip()
+    s = re.sub(r"\s+models$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+and\s+", " & ", s, flags=re.IGNORECASE)
+    return s
+
+
+def fetch_antigravity():
+    agy = find_agy()
+    if not agy:
+        raise FetchError("Antigravity CLI (`agy`) not found.", "auth")
+
+    try:
+        proc = subprocess.run(
+            [agy, "usage", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=max(TIMEOUT, 20),
+        )
+    except subprocess.TimeoutExpired:
+        raise FetchError("Timed out querying Antigravity usage", "offline")
+    except OSError as e:
+        raise FetchError(f"Could not run `agy`: {e}")
+
+    raw = (proc.stdout or "").strip()
+    err_text = (proc.stderr or raw or "").strip()
+    if proc.returncode != 0 and not raw:
+        low = err_text.lower()
+        if any(k in low for k in ("login", "sign in", "unauthenticated", "not signed", "credential")):
+            raise FetchError("Not signed in. Run `agy login`.", "auth")
+        if any(k in low for k in ("no such host", "connection refused", "unavailable", "network", "deadline exceeded")):
+            raise FetchError("Network unavailable", "offline")
+        raise FetchError("`agy usage` failed")
+
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        idx = raw.find("{")
+        if idx >= 0:
+            try:
+                payload = json.loads(raw[idx:])
+            except json.JSONDecodeError:
+                raise FetchError("Unexpected response from `agy usage`")
+        else:
+            raise FetchError("Unexpected response from `agy usage`")
+
+    if payload.get("status") and payload.get("status") != "SUCCESS":
+        msg = payload.get("error") or payload.get("response") or "Antigravity usage unavailable"
+        low = str(msg).lower()
+        if any(k in low for k in ("login", "sign in", "unauthenticated", "auth")):
+            raise FetchError("Not signed in. Run `agy login`.", "auth")
+        raise FetchError(str(msg))
+
+    data = ((payload.get("command") or {}).get("data")) or {}
+    groups = [g for g in (data.get("groups") or []) if isinstance(g, dict)]
+
+    windows = []
+    multi_group = len(groups) > 1
+    for gi, group in enumerate(groups):
+        short_name = agy_short_group(group.get("name"))
+        secondary = gi > 0
+        group_windows = []
+        for bi, bucket in enumerate(group.get("buckets") or []):
+            if not isinstance(bucket, dict):
+                continue
+            rem = bucket.get("remaining_fraction")
+            if isinstance(rem, bool) or not isinstance(rem, (int, float)):
+                continue
+            used = pct((1.0 - float(rem)) * 100.0)
+            secs = agy_window_seconds(bucket.get("window"))
+            base_label = window_label(secs) if secs else (bucket.get("name") or "Limit")
+            label = f"{base_label} · {short_name}" if (multi_group and short_name) else base_label
+            group_windows.append({
+                "id": bucket.get("id") or f"agy-{gi}-{bi}",
+                "label": label,
+                "percent": used,
+                "resetsAt": iso_to_epoch(bucket.get("reset_time")),
+                "windowSeconds": secs,
+                "secondary": secondary,
+            })
+        group_windows.sort(key=lambda w: w.get("windowSeconds") or 0)
+        windows.extend(group_windows)
+
+    return {"plan": data.get("plan") or "", "windows": windows, "extra": None}
+
+
+PROVIDERS = {"claude": fetch_claude, "codex": fetch_codex, "antigravity": fetch_antigravity}
 
 
 def run(name):

@@ -8,10 +8,11 @@ import Quickshell.Io
 Singleton {
     id: root
 
-    readonly property var providerIds: ["claude", "codex"]
+    readonly property var providerIds: ["claude", "codex", "antigravity"]
     readonly property var providerMeta: ({
         claude: {name: "Claude", icon: "auto_awesome", logo: "icons/claude.svg"},
-        codex: {name: "Codex", icon: "terminal", logo: "icons/openai-%1.svg"}
+        codex: {name: "Codex", icon: "terminal", logo: "icons/openai-%1.svg"},
+        antigravity: {name: "Antigravity", icon: "rocket_launch", logo: "icons/antigravity.svg"}
     })
 
     // Per provider: {ok, plan, windows, extra, error, errorKind, updatedAt, stale}

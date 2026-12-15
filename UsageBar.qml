@@ -12,8 +12,8 @@ PluginComponent {
     readonly property var backend: UB.UsageBackend
     readonly property string mainProvider: pluginData.mainProvider || "claude"
     readonly property string barMetric: pluginData.barMetric || "max"
-    readonly property bool showBoth: (pluginData.barShows || "main") === "both"
-    readonly property var shownProviders: showBoth
+    readonly property bool showAll: (pluginData.barShows || "main") === "both" || (pluginData.barShows || "main") === "all"
+    readonly property var shownProviders: showAll
         ? [mainProvider].concat(backend.providerIds.filter(id => id !== mainProvider))
         : [mainProvider]
 

@@ -17,7 +17,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "Reads the sign-in your Claude Code and Codex CLIs already use (~/.claude/.credentials.json, ~/.codex/auth.json). Tokens are never modified or sent anywhere except the providers' own usage endpoints."
+        text: "Reads the sign-in your Claude Code, Codex, and Antigravity CLIs already use (~/.claude/.credentials.json, ~/.codex/auth.json, `agy usage`). Tokens are never modified or sent anywhere except the providers' own usage endpoints."
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap
@@ -27,7 +27,11 @@ PluginSettings {
         settingKey: "mainProvider"
         label: "Main subscription"
         description: "Shown in the bar. You can also pick it with the star in the popout."
-        options: [{label: "Claude", value: "claude"}, {label: "Codex", value: "codex"}]
+        options: [
+            {label: "Claude", value: "claude"},
+            {label: "Codex", value: "codex"},
+            {label: "Antigravity", value: "antigravity"}
+        ]
         defaultValue: "claude"
     }
 
@@ -46,7 +50,7 @@ PluginSettings {
     SelectionSetting {
         settingKey: "barShows"
         label: "Bar shows"
-        options: [{label: "Main subscription only", value: "main"}, {label: "Both subscriptions", value: "both"}]
+        options: [{label: "Main subscription only", value: "main"}, {label: "All subscriptions", value: "both"}]
         defaultValue: "main"
     }
 
